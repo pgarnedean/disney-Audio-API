@@ -3,52 +3,48 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>高度なメディアエディター(プロトタイプ)</title>
+    <title>高度なメディアエディター(プロトタイプ v2)</title>
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js"></script>
     <style>
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #181818; color: #e0e0e0; margin: 0; padding: 20px; }
         h1, h2 { color: #fff; font-size: 1.2rem; }
         
-        /* 画面切り替え用 */
         #editMode, #playMode { display: none; }
         .active-mode { display: block !important; }
 
-        /* レイアウト */
         .header-controls { display: flex; justify-content: space-between; margin-bottom: 20px; background: #222; padding: 10px; border-radius: 8px; }
         button { background-color: #0078d7; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-weight: bold; }
         button:hover { background-color: #005a9e; }
         button.stop-btn { background-color: #d13438; }
+        button.action-btn { background-color: #444; border: 1px solid #666; margin-right: 10px; }
 
-        /* プレビュー画面 */
-        .preview-container { width: 100%; max-width: 800px; aspect-ratio: 16/9; background: #000; margin: 0 auto 20px; position: relative; border: 1px solid #333; display: flex; justify-content: center; align-items: center; }
-        #displayMedia { max-width: 100%; max-height: 100%; display: none; }
-
-        /* タイムラインUI */
+        .preview-container { width: 100%; max-width: 800px; aspect-ratio: 16/9; background: #000; margin: 0 auto 20px; position: relative; border: 1px solid #333; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+        
         .timeline-container { background: #252526; padding: 10px; border-radius: 8px; border: 1px solid #333; overflow-x: auto; }
         .track { display: flex; align-items: center; margin-bottom: 10px; min-width: 800px; }
-        .track-header { width: 100px; background: #333; padding: 15px 10px; font-size: 0.9rem; border-right: 2px solid #181818; flex-shrink: 0; }
-        
+        .track-header { width: 120px; background: #333; padding: 15px 10px; font-size: 0.9rem; border-right: 2px solid #181818; flex-shrink: 0; }
         .track-content { display: flex; flex-grow: 1; background: #1e1e1e; min-height: 50px; position: relative; padding: 5px; gap: 5px; }
         
-        /* クリップ（メディアのブロック） */
-        .clip { background: #005a9e; border: 1px solid #4cc2ff; border-radius: 4px; padding: 5px; color: white; font-size: 0.8rem; cursor: grab; user-select: none; display: flex; align-items: center; justify-content: center; min-width: 100px; }
-        .clip.audio-clip { background: #238b45; border-color: #41ab5d; width: 100%; cursor: default; }
+        /* クリップのデザインと削除ボタン */
+        .clip { background: #005a9e; border: 1px solid #4cc2ff; border-radius: 4px; padding: 5px 10px; color: white; font-size: 0.8rem; cursor: grab; user-select: none; display: flex; align-items: center; justify-content: space-between; min-width: 120px; }
+        .clip .delete-btn { background: rgba(255,0,0,0.6); color: white; border: none; border-radius: 50%; width: 20px; height: 20px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 0.7rem; padding: 0; margin-left: 10px; }
+        .clip .delete-btn:hover { background: red; }
+        
+        .clip.audio-clip { background: #238b45; border-color: #41ab5d; width: 100%; cursor: default; justify-content: flex-start; }
 
-        /* マイク認識シミュレーター */
-        .mic-simulator { background: #333; padding: 15px; border-radius: 8px; text-align: center; margin-top: 20px; border: 2px dashed #0078d7; }
+        /* マイクレベルメーター */
+        .mic-simulator { background: #333; padding: 15px; border-radius: 8px; text-align: center; margin-top: 20px; }
+        .meter-bg { width: 100%; max-width: 400px; height: 20px; background: #222; margin: 10px auto; border-radius: 10px; overflow: hidden; border: 1px solid #555; }
+        .meter-fill { height: 100%; background: #4caf50; width: 0%; transition: width 0.1s linear; }
     </style>
 </head>
 <body>
 
 <div class="header-controls">
     <div>
-        <select id="projectSelect">
-            <option value="proj1">プロジェクト 1 (未保存)</option>
-        </select>
-        <button>+ 新規作成</button>
+        <select id="projectSelect"><option value="proj1">プロジェクト 1</option></select>
     </div>
-    <div id="globalControls">
-        </div>
+    <div id="globalControls"></div>
 </div>
 
 <div id="editMode" class="active-mode">
@@ -58,22 +54,22 @@
 
     <div style="margin-bottom: 15px;">
         <input type="file" id="mediaUpload" accept="image/*,video/*" multiple style="display:none;">
-        <button onclick="document.getElementById('mediaUpload').click()">+ メディアをタイムラインに追加</button>
-        <span style="font-size: 0.8rem; color: #aaa; margin-left: 10px;">※追加したブロックはドラッグ＆ドロップで入れ替え可能です</span>
+        <button class="action-btn" onclick="document.getElementById('mediaUpload').click()">+ メディアを追加</button>
+        
+        <input type="file" id="baseAudioUpload" accept="audio/*" style="display:none;">
+        <button class="action-btn" onclick="document.getElementById('baseAudioUpload').click()">🎵 ベース音源を設定</button>
     </div>
 
     <div class="timeline-container">
         <div class="track">
             <div class="track-header">V1 (Media)</div>
             <div class="track-content" id="mediaTrack">
-                <div class="clip">サンプル動画1.mp4</div>
-                <div class="clip">サンプル画像.jpg</div>
-            </div>
+                </div>
         </div>
         <div class="track">
             <div class="track-header">A1 (Base Audio)</div>
             <div class="track-content">
-                <div class="clip audio-clip">ベース音源 (固定)</div>
+                <div class="clip audio-clip" id="baseAudioClip">ベース音源: 未設定</div>
             </div>
         </div>
     </div>
@@ -82,25 +78,22 @@
 <div id="playMode">
     <div class="preview-container">
         <h2 id="waitingText" style="color: #0078d7;">マイク入力待機中...</h2>
-        <img id="displayMedia" src="" alt="">
     </div>
 
     <div class="mic-simulator">
-        <h3>マイク音声マッチング シミュレーター</h3>
-        <p style="font-size: 0.9rem; color: #aaa;">※実際の音声パターン認識はブラウザ単体では困難なため、ここでは「音が一致した」という信号をボタンで疑似的に送ります。</p>
-        <button id="simMatchBtn">🔊 「ベース音源の15秒地点」とマイク音声が一致したと判定！</button>
+        <h3>マイク入力レベル (Web Audio API)</h3>
+        <div class="meter-bg"><div class="meter-fill" id="micMeter"></div></div>
+        <p id="micStatus" style="font-size: 0.9rem; color: #aaa;">マイクの音量を取得しています...</p>
     </div>
 </div>
 
 <script>
-    // --- 画面切り替えのロジック ---
     const editMode = document.getElementById('editMode');
     const playMode = document.getElementById('playMode');
     const globalControls = document.getElementById('globalControls');
-    
-    // 現在のモード (edit または play)
     let currentMode = 'edit';
 
+    // --- UI モード切り替え ---
     function updateUI() {
         if (currentMode === 'edit') {
             editMode.classList.add('active-mode');
@@ -108,11 +101,11 @@
             globalControls.innerHTML = `<button id="saveAndStartBtn" style="background-color: #107c10;">保存してスタート ▶</button>`;
             
             document.getElementById('saveAndStartBtn').addEventListener('click', () => {
-                // ここで本来はデータを保存する処理が入る
-                alert('プロジェクトを保存しました。マイク待機モードに移行します。');
                 currentMode = 'play';
                 updateUI();
+                startMicrophone(); // プレイモードに入ったらマイク起動
             });
+            stopMicrophone(); // 編集に戻ったらマイク停止
         } else {
             editMode.classList.remove('active-mode');
             playMode.classList.add('active-mode');
@@ -124,42 +117,117 @@
             });
         }
     }
-
-    // 初期化
     updateUI();
 
-    // --- タイムラインのドラッグ＆ドロップ実装 ---
+    // --- タイムライン（V1）のドラッグ＆ドロップ ---
     const mediaTrack = document.getElementById('mediaTrack');
-    new Sortable(mediaTrack, {
-        animation: 150,
-        ghostClass: 'sortable-ghost', // ドラッグ中のスタイル
-    });
+    new Sortable(mediaTrack, { animation: 150 });
 
-    // --- メディア追加処理 (見た目のみ) ---
+    // --- V1: メディア追加と削除機能 ---
     document.getElementById('mediaUpload').addEventListener('change', (e) => {
         const files = e.target.files;
         for (let i = 0; i < files.length; i++) {
-            const newClip = document.createElement('div');
-            newClip.className = 'clip';
-            newClip.textContent = files[i].name;
-            mediaTrack.appendChild(newClip);
+            const clip = document.createElement('div');
+            clip.className = 'clip';
+            
+            const nameSpan = document.createElement('span');
+            nameSpan.textContent = files[i].name;
+            
+            // 削除ボタンの作成
+            const delBtn = document.createElement('button');
+            delBtn.className = 'delete-btn';
+            delBtn.textContent = '×';
+            delBtn.onclick = function() {
+                clip.remove(); // クリックされたらブロックを削除
+            };
+
+            clip.appendChild(nameSpan);
+            clip.appendChild(delBtn);
+            mediaTrack.appendChild(clip);
         }
     });
 
-    // --- マイクマッチングのシミュレーション ---
-    document.getElementById('simMatchBtn').addEventListener('click', () => {
-        const waitingText = document.getElementById('waitingText');
-        waitingText.textContent = "音声マッチング成功！動画を再生します...";
-        waitingText.style.color = "#107c10";
-        
-        // 実際の処理では、ここで一致した秒数（例:15秒）に合わせて
-        // タイムラインの該当する動画や画像を #displayMedia に表示させます。
-        setTimeout(() => {
-            waitingText.textContent = "マイク入力待機中...";
-            waitingText.style.color = "#0078d7";
-        }, 3000);
+    // --- A1: ベース音源の追加 ---
+    document.getElementById('baseAudioUpload').addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (file) {
+            document.getElementById('baseAudioClip').textContent = `ベース音源: ${file.name}`;
+            // 実際はここで audio オブジェクトに src をセットして読み込みます
+        }
     });
 
+    // ==========================================
+    // Web Audio API によるマイク処理
+    // ==========================================
+    let audioContext;
+    let analyser;
+    let microphoneStream;
+    let animationId;
+
+    async function startMicrophone() {
+        const micStatus = document.getElementById('micStatus');
+        
+        try {
+            // 1. マイクの許可とストリーム取得
+            microphoneStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            
+            // 2. AudioContextの作成
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            
+            // 3. AnalyserNodeの作成と接続
+            analyser = audioContext.createAnalyser();
+            const source = audioContext.createMediaStreamSource(microphoneStream);
+            source.connect(analyser);
+            
+            analyser.fftSize = 256;
+            const bufferLength = analyser.frequencyBinCount;
+            const dataArray = new Uint8Array(bufferLength);
+
+            micStatus.textContent = "マイク正常接続中（声を出してみてください！）";
+            
+            // マイクの音量をリアルタイムに取得するループ関数
+            function updateMicLevel() {
+                analyser.getByteTimeDomainData(dataArray);
+                
+                // 音声波形の振幅から音量を計算
+                let sum = 0;
+                for(let i = 0; i < bufferLength; i++) {
+                    const value = (dataArray[i] - 128) / 128; // -1.0 〜 1.0 に正規化
+                    sum += value * value;
+                }
+                const rms = Math.sqrt(sum / bufferLength); // 二乗平均平方根
+                const volumePercent = Math.min(Math.round(rms * 100 * 5), 100); // 視覚化しやすいように増幅
+
+                // メーターのUIを更新
+                document.getElementById('micMeter').style.width = volumePercent + '%';
+
+                // 本来はここで「マイクの音量(volumePercent)」と「ベース音源の現在の音量」などを比較します
+                if (volumePercent > 50) {
+                    document.getElementById('waitingText').textContent = "大きな音を検知！";
+                    document.getElementById('waitingText').style.color = "#4caf50";
+                } else {
+                    document.getElementById('waitingText').textContent = "マイク入力待機中...";
+                    document.getElementById('waitingText').style.color = "#0078d7";
+                }
+
+                animationId = requestAnimationFrame(updateMicLevel);
+            }
+            updateMicLevel();
+
+        } catch (err) {
+            console.error("マイクアクセスエラー:", err);
+            micStatus.textContent = "エラー：マイクのアクセスが許可されていません。";
+        }
+    }
+
+    // マイク処理の停止（メモリリーク防止）
+    function stopMicrophone() {
+        if (animationId) cancelAnimationFrame(animationId);
+        if (audioContext) audioContext.close();
+        if (microphoneStream) {
+            microphoneStream.getTracks().forEach(track => track.stop());
+        }
+    }
 </script>
 </body>
 </html>
