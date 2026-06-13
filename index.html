@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web Media Editor</title>
+    <style>
+        body { font-family: sans-serif; background-color: #1e1e1e; color: #fff; margin: 0; padding: 20px; }
+        h1, h2, h3 { margin-top: 0; }
+        .container { display: flex; gap: 20px; }
+        .panel { background-color: #2d2d2d; padding: 15px; border-radius: 8px; flex: 1; }
+        .preview-area { width: 100%; aspect-ratio: 16/9; background-color: #000; display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative; border: 1px solid #444; margin-bottom: 15px; }
+        .preview-area img, .preview-area video { max-width: 100%; max-height: 100%; position: absolute; display: none; }
+        .controls { display: flex; gap: 10px; margin-bottom: 15px; }
+        button { background-color: #007acc; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; }
+        button:hover { background-color: #005999; }
+        input, select { padding: 5px; margin-bottom: 10px; width: 100%; box-sizing: border-box; }
+        .cue-list { list-style: none; padding: 0; }
+        .cue-list li { background-color: #3d3d3d; padding: 10px; margin-bottom: 5px; border-radius: 4px; display: flex; justify-content: space-between; }
+    </style>
+</head>
+<body>
+
+<h1>簡易メディアエディター</h1>
+
+<div class="container">
+    <div class="panel" style="flex: 2;">
+        <div class="preview-area" id="previewArea">
+            <span style="color: #666;">プレビュー画面</span>
+            <img id="displayImg" src="" alt="preview">
+            <video id="displayVid" src="" muted></video>
+        </div>
+        
+        <div class="controls">
+            <button id="playBtn">▶ 再生 / 停止</button>
+            <span id="timeDisplay">0.0s</span>
+        </div>
+        
+        <audio id="mainAudio" controls style="width: 100%; display: none;"></audio>
+    </div>
+
+    <div class="panel">
+        <h3>1. ベース音源設定</h3>
+        <input type="file" id="audioInput" accept="audio/*">
+
+        <hr style="border-color: #444;">
+
+        <h3>2. メディア追加</h3>
+        <label>画像または動画を選択:</label>
+        <input type="file" id="mediaInput" accept="image/*,video/*">
+        
+        <div style="display: flex; gap: 10px;">
+            <div style="flex: 1;">
+                <label>開始時間 (秒):</label>
+                <input type="number" id="startTime" step="0.1" min="0" value="0">
+            </div>
+            <div style="flex: 1;">
+                <label>表示時間 (秒) ※画像のみ:</label>
+                <input type="number" id="duration" step="0.1" min="0.1" value="3">
+            </div>
+        </div>
+        <button id="addCueBtn" style="width: 100%; background-color: #28a745;">+ タイムラインに追加</button>
+
+        <hr style="border-color: #444;">
+
+        <h3>設定済みタイムライン</h3>
+        <ul class="cue-list" id="cueList"></ul>
+    </div>
+</div>
+
+<script>
+    // --- 状態管理 ---
+    let cues = []; // 追加された画像・動画のデータを保持する配列
+    const audio = document.getElementById('mainAudio');
+    let isPlaying = false;
+
+    // --- DOM要素 ---
+    const audioInput = document.getElementById('audioInput');
+    const mediaInput = document.getElementById('mediaInput');
+    const startTimeInput = document.getElementById('startTime');
+    const durationInput = document.getElementById('duration');
+    const addCueBtn = document.getElementById('addCueBtn');
+    const cueList = document.getElementById('cueList');
+    const playBtn = document.getElementById('playBtn');
+    const timeDisplay = document.getElementById('timeDisplay');
+    const displayImg = document.getElementById('displayImg');
+    const displayVid = document.getElementById('displayVid');
+
+    // 1. 音源のアップロード処理
+    audioInput.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (file) {
+            const url = URL.createObjectURL(file);
+            audio.src = url;
+            audio.style.display = 'block'; // デバッグ用・シークバー表示
+        }
+    });
+
+    // 2. & 3. メディア（画像/動画）をタイムラインに追加
+    addCueBtn.addEventListener('click', () => {
+        const file = mediaInput.files[0];
+        if (!file) return alert('メディアを選択してください');
+
+        const startTime = parseFloat(startTimeInput.value);
+        const duration = parseFloat(durationInput.value);
+        const isVideo = file.type.startsWith('video');
+        
+        // 重複チェック (簡易版：開始時間が被っているか)
+        const isOverlap = cues.some(cue => {
+            const cueEnd = cue.startTime + cue.duration;
+            const newEnd = startTime + (isVideo ? 1 : duration); // 動画の長さは一旦1秒として計算（厳密には動画メタデータ読み込みが必要）
+            return (startTime >= cue.startTime && startTime < cueEnd);
+        });
+
+        if (isOverlap) {
+            return alert('エラー：指定した時間に既に他のメディアが設定されています（重複しています）。');
+        }
+
+        const newCue = {
+            id: Date.now(),
+            file: file,
+            url: URL.createObjectURL(file),
+            type: isVideo ? 'video' : 'image',
+            startTime: startTime,
+            duration: isVideo ? 999 : duration // 動画の場合は自前で終わるまで再生
+        };
+
+        cues.push(newCue);
+        
+        // 時間順に並び替え
+        cues.sort((a, b) => a.startTime - b.startTime);
+        renderCues();
+    });
+
+    // タイムラインの表示更新
+    function renderCues() {
+        cueList.innerHTML = '';
+        cues.forEach(cue => {
+            const li = document.createElement('li');
+            li.textContent = `${cue.type.toUpperCase()} | 開始: ${cue.startTime}s${cue.type === 'image' ? ` | 長さ: ${cue.duration}s` : ''}`;
+            const delBtn = document.createElement('button');
+            delBtn.textContent = '削除';
+            delBtn.style.backgroundColor = '#dc3545';
+            delBtn.onclick = () => {
+                cues = cues.filter(c => c.id !== cue.id);
+                renderCues();
+            };
+            li.appendChild(delBtn);
+            cueList.appendChild(li);
+        });
+    }
+
+    // 4. 再生・停止コントロール
+    playBtn.addEventListener('click', () => {
+        if (!audio.src) return alert('先に音源をアップロードしてください');
+        if (isPlaying) {
+            audio.pause();
+            displayVid.pause();
+        } else {
+            audio.play();
+        }
+        isPlaying = !isPlaying;
+    });
+
+    // 音声の再生位置に合わせて画像・動画を表示するループ処理
+    audio.addEventListener('timeupdate', () => {
+        const currentTime = audio.currentTime;
+        timeDisplay.textContent = currentTime.toFixed(1) + 's';
+
+        let activeCue = null;
+
+        // 現在の時間に合致するCue（設定）を探す
+        for (let cue of cues) {
+            if (currentTime >= cue.startTime && currentTime <= (cue.startTime + cue.duration)) {
+                activeCue = cue;
+                break;
+            }
+        }
+
+        // 表示の切り替え
+        if (activeCue) {
+            if (activeCue.type === 'image') {
+                displayImg.src = activeCue.url;
+                displayImg.style.display = 'block';
+                displayVid.style.display = 'none';
+                displayVid.pause();
+            } else if (activeCue.type === 'video') {
+                if (displayVid.src !== activeCue.url) {
+                    displayVid.src = activeCue.url;
+                    displayVid.currentTime = currentTime - activeCue.startTime; // 音声と動画の同期
+                    displayVid.play();
+                }
+                displayVid.style.display = 'block';
+                displayImg.style.display = 'none';
+            }
+        } else {
+            // 何も設定されていない時間
+            displayImg.style.display = 'none';
+            displayVid.style.display = 'none';
+            displayVid.pause();
+        }
+    });
+
+    // 音声が終了したときの処理
+    audio.addEventListener('ended', () => {
+        isPlaying = false;
+        displayImg.style.display = 'none';
+        displayVid.style.display = 'none';
+    });
+
+</script>
+</body>
+</html>
