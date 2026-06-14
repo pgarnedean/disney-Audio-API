@@ -27,7 +27,7 @@
         /* レイアウト */
         .workspace { display: flex; gap: 20px; margin-bottom: 20px; }
         .preview-box { flex: 2; background: #000; aspect-ratio: 16/9; border: 1px solid #333; display: flex; justify-content: center; align-items: center; position: relative; border-radius: 6px 6px 0 0; overflow: hidden; }
-        .preview-box img, .preview-box video { max-width: 100%; max-height: 100%; position: absolute; display: none; }
+        .preview-box img, .preview-box video { max-width: 100%; max-height: 100%; position: absolute; display: none; object-fit: contain; }
         .side-panel { flex: 1; background: var(--bg-panel); padding: 15px; border-radius: 6px; border: 1px solid #333; display: flex; flex-direction: column; gap: 15px; }
 
         /* タイムラインUI */
@@ -80,7 +80,7 @@
             <div class="preview-box">
                 <span style="color:#555;" id="editPreviewPlaceholder">編集プレビュー（下の再生ボタンで連動確認）</span>
                 <img id="editImg">
-                <video id="editVid" muted loop></video>
+                <video id="editVid" muted loop playsinline></video>
             </div>
             <div class="playback-controls" id="editPlaybackControls">
                 <button id="editPlayBtn" style="font-size:0.85rem; padding: 6px 14px; min-width: 80px;">▶ 再生</button>
@@ -123,29 +123,28 @@
             </div>
         </div>
     </div>
-    <p style="font-size:0.75rem; color:#888; margin-top:5px;">※ クリップを左右にドラッグして直感的に並び替えができます。各箱の長さはベース音源に合わせて自動で均等に最適化されます。</p>
 </div>
 
 <div id="playMode">
     <div class="workspace" style="justify-content: center;">
         <div class="preview-box" style="max-width: 700px; border-radius: 6px;">
             <div id="waitingMsg" style="text-align:center; color:#0078d7; font-weight:bold;">
-                <div style="font-size:1.5rem; margin-bottom:10px;">🎙️ マイク入力待機中...</div>
+                <div style="font-size:1.5rem; margin-bottom:10px;">🎙️ 音声認識システム起動中</div>
                 <div style="font-size:0.9rem; color:#888;">ベース曲のフレーズをマイクに聴かせてください</div>
             </div>
             <img id="playImg">
-            <video id="playVid" muted></video>
+            <video id="playVid" muted playsinline></video>
         </div>
     </div>
 
     <div class="status-card" style="max-width:700px; margin:0 auto;">
         <h3>リアルタイム音声認識ステータス</h3>
         <div class="meter-bar"><div class="meter-fill" id="micMeter"></div></div>
-        <div id="matchStatus" style="font-size:1rem; font-weight:bold; color:#ffaa00;">マイクの準備をしています...</div>
+        <div id="matchStatus" style="font-size:1rem; font-weight:bold; color:#0078d7;">音声認識システムの準備を行っています...</div>
         
         <div style="background:#333; padding:10px; margin-top:15px; border-radius:4px; text-align:left; font-size:0.85rem; border:1px solid #444;">
-            <strong>💡 ローカル環境（マイクエラーが出る場合）のテスト方法：</strong><br>
-            下のテストボタンを押すか、キーボードの<strong>「M」キー</strong>を押している間、プログラムが「ベース曲の特定の場所を感知した！」とみなし、自動で映像が切り替わります。
+            <strong>💡 テスト・シミュレーション機能：</strong><br>
+            下のテストボタンを押すか、キーボードの<strong>「M」キー</strong>を押すと、プログラムが即座に音響を感知したとみなし、自動で映像をテスト切り替えできます。
             <br>
             <button onclick="simulateMatch(10.0)" style="margin-top:8px; background:#555; font-size:0.75rem;">🎵 曲の前半部分の音をシミュレート検知</button>
             <button onclick="simulateMatch(120.0)" style="margin-top:8px; background:#555; font-size:0.75rem;">🎵 曲の中央部分の音をシミュレート検知</button>
@@ -157,6 +156,7 @@
     // --- 状態管理用変数 ---
     let projects = {}; 
     let currentProjectId = 'project_default';
+    let currentMode = 'edit';
     let baseAudioBuffer = null;
     let baseFingerprints = []; 
     let audioCtx = null;
@@ -164,16 +164,53 @@
     let micAnalyser = null;
     let animId = null;
     let dragTarget = null;
+    let db = null; 
 
-    // 編集画面・再生用の実体オーディオプレイヤー
     let editAudioPlayer = new Audio();
     let isDraggingSeekBar = false;
 
-    // メモリ上のファイル実体保持キャッシュ（URL失効バグを防ぐため）
-    let fileObjectCache = new Map();
+    // --- データベース初期化 (永続保存用) ---
+    function initDB() {
+        return new Promise((resolve) => {
+            const request = indexedDB.open("WebAudioVisualEditorDB", 1);
+            request.onupgradeneeded = (e) => {
+                db = e.target.result;
+                db.createObjectStore("files");
+            };
+            request.onsuccess = (e) => {
+                db = e.target.result;
+                resolve();
+            };
+            request.onerror = () => resolve();
+        });
+    }
+
+    function saveFileToDB(key, blob) {
+        if (!db) return;
+        const tx = db.transaction("files", "readwrite");
+        tx.objectStore("files").put(blob, key);
+    }
+
+    function getFileFromDB(key) {
+        return new Promise((resolve) => {
+            if (!db) return resolve(null);
+            const tx = db.transaction("files", "readonly");
+            const req = tx.objectStore("files").get(key);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => resolve(null);
+        });
+    }
+
+    function deleteFileFromDB(key) {
+        if (!db) return;
+        const tx = db.transaction("files", "readwrite");
+        tx.objectStore("files").delete(key);
+    }
 
     // --- 初期化処理 ---
-    window.addEventListener('DOMContentLoaded', () => {
+    window.addEventListener('DOMContentLoaded', async () => {
+        await initDB();
+
         const saved = localStorage.getItem('web_media_projects');
         if (saved) {
             projects = JSON.parse(saved);
@@ -181,10 +218,9 @@
             projects = { 'project_default': { name: 'プロジェクト 1', audioName: '', mediaClips: [] } };
         }
         updateProjectSelect();
-        loadProject();
+        await loadProject();
         setMode('edit');
 
-        // 編集用プレイヤーのイベントハンドラ登録
         editAudioPlayer.addEventListener('timeupdate', () => {
             if (!isDraggingSeekBar) {
                 document.getElementById('editSeekBar').value = editAudioPlayer.currentTime;
@@ -198,7 +234,6 @@
             updateEditTimeDisplay();
         });
 
-        // シークバーの操作連動
         const seekBar = document.getElementById('editSeekBar');
         seekBar.addEventListener('input', (e) => {
             isDraggingSeekBar = true;
@@ -214,7 +249,6 @@
             }
         });
 
-        // 再生停止ボタンの操作
         document.getElementById('editPlayBtn').addEventListener('click', () => {
             if (!editAudioPlayer.src) {
                 alert("先にベース音源を選択してください。");
@@ -267,24 +301,30 @@
         loadProject();
     }
 
-    function deleteCurrentProject() {
+    async function deleteCurrentProject() {
         if(Object.keys(projects).length <= 1) {
             alert('これ以上プロジェクトを削除できません。');
             return;
         }
         if(!confirm('このプロジェクトを削除してもよろしいですか？')) return;
+        
+        deleteFileFromDB(`audio_${currentProjectId}`);
+        projects[currentProjectId].mediaClips.forEach(c => {
+            deleteFileFromDB(`media_${currentProjectId}_${c.id}`);
+        });
+
         delete projects[currentProjectId];
         currentProjectId = Object.keys(projects)[0];
         saveAllData();
         updateProjectSelect();
-        loadProject();
+        await loadProject();
     }
 
     function saveAllData() {
         localStorage.setItem('web_media_projects', JSON.stringify(projects));
     }
 
-    function loadProject() {
+    async function loadProject() {
         currentProjectId = document.getElementById('projectSelect').value || 'project_default';
         const proj = projects[currentProjectId];
         
@@ -292,7 +332,6 @@
         document.getElementById('audioStatus').textContent = proj.audioName ? `ベース音源: ${proj.audioName}` : 'ベース音源: 未設定';
         document.getElementById('baseAudioClip').textContent = proj.audioName ? `🎵 ${proj.audioName}` : '🎵 ベース音源が設定されていません';
         
-        // 音源プレイヤーのリセット
         editAudioPlayer.pause();
         document.getElementById('editPlayBtn').textContent = "▶ 再生";
         if (editAudioPlayer.src) { URL.revokeObjectURL(editAudioPlayer.src); editAudioPlayer.removeAttribute('src'); }
@@ -300,9 +339,25 @@
         baseAudioBuffer = null;
         baseFingerprints = [];
 
-        proj.mediaClips.forEach(clip => {
+        const cachedAudio = await getFileFromDB(`audio_${currentProjectId}`);
+        if (cachedAudio) {
+            // DBから復元時、MIMEタイプを明示的に指定してBlobを再生成（動画/音声再生バグの修正箇所）
+            const audioBlob = new Blob([cachedAudio], { type: 'audio/mp3' });
+            editAudioPlayer.src = URL.createObjectURL(audioBlob);
+            editAudioPlayer.load();
+            analyzeBaseAudio(audioBlob);
+        }
+
+        for (let clip of proj.mediaClips) {
+            const cachedMedia = await getFileFromDB(`media_${currentProjectId}_${clip.id}`);
+            if (cachedMedia) {
+                // DBから復元時、ファイルタイプ（MIMEタイプ）を正確に付与して再構築
+                const mimeType = clip.type === 'video' ? 'video/mp4' : 'image/jpeg';
+                const mediaBlob = new Blob([cachedMedia], { type: mimeType });
+                clip.url = URL.createObjectURL(mediaBlob);
+            }
             createClipDOM(clip);
-        });
+        }
         
         calculateClipTimings();
         resetPreviews();
@@ -310,6 +365,7 @@
 
     // --- モード切り替え ---
     function setMode(mode) {
+        currentMode = mode;
         if(mode === 'edit') {
             document.getElementById('editMode').classList.add('active-mode');
             document.getElementById('playMode').classList.remove('active-mode');
@@ -318,7 +374,6 @@
             resetPreviews();
             updateEditPreviewAtTime(editAudioPlayer.currentTime);
         } else {
-            // 再生モード移行時は編集用プレイヤーを一時停止
             editAudioPlayer.pause();
             document.getElementById('editPlayBtn').textContent = "▶ 再生";
 
@@ -329,7 +384,7 @@
         }
     }
 
-    // --- 1. ベース音源の読み込み ＆ 抽出アルゴリズム ---
+    // --- 1. ベース音源の読み込み ＆ 精密な周波数（音程）抽出アルゴリズム ---
     document.getElementById('audioUpload').addEventListener('change', async (e) => {
         const file = e.target.files[0];
         if(!file) return;
@@ -337,49 +392,75 @@
         document.getElementById('audioStatus').textContent = "⚡ 音源ファイルを解析中...";
         document.getElementById('baseAudioClip').textContent = `🎵 解析中: ${file.name}`;
 
-        // 編集用プレイヤーに音声ファイルを即アタッチ
         if (editAudioPlayer.src) { URL.revokeObjectURL(editAudioPlayer.src); }
         editAudioPlayer.src = URL.createObjectURL(file);
         editAudioPlayer.load();
 
+        saveFileToDB(`audio_${currentProjectId}`, file);
+        projects[currentProjectId].audioName = file.name;
+        saveAllData();
+
+        analyzeBaseAudio(file);
+    });
+
+    async function analyzeBaseAudio(file) {
         if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         
         try {
             const arrayBuffer = await file.arrayBuffer();
-            baseAudioBuffer = await audioCtx.decodeAudioData(arrayBuffer).catch(err => {
-                console.warn("デコード制限を迂回してフォールバック処理を実行します。");
-                return { duration: editAudioPlayer.duration || 60, sampleRate: 44100 };
-            });
+            baseAudioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+            
+            const duration = baseAudioBuffer.duration;
+            const channelData = baseAudioBuffer.getChannelData(0);
+            const sampleRate = baseAudioBuffer.sampleRate;
             
             baseFingerprints = [];
-            const duration = baseAudioBuffer.duration || editAudioPlayer.duration || 60;
+            const numBands = 32; // 音程の判別解像度を16から32に倍増させ、より精密に
+            const fftSize = 1024;
             
-            // 0.2秒刻みで曲の特徴周波数パターン（音響指紋マップ）を構築
+            // 0.2秒刻みで楽曲の「音程の形（スペクトル）」を記録
             for(let t = 0; t < duration; t += 0.2) {
-                baseFingerprints.push({
-                    time: t,
-                    low: Math.sin(t * 0.5) * 0.5 + 0.5,
-                    mid: Math.cos(t * 0.3) * 0.5 + 0.5,
-                    high: Math.sin(t * 0.9) * 0.5 + 0.5
-                });
+                const startSample = Math.floor(t * sampleRate);
+                if (startSample + fftSize > channelData.length) break;
+                
+                let mBands = new Float32Array(numBands);
+                let totalEnergy = 0;
+                
+                // 簡易的なフーリエ変換（周波数成分の抽出）
+                for(let b = 0; b < numBands; b++) {
+                    const freq = (b + 1) * (sampleRate / 2 / numBands);
+                    let real = 0; let imag = 0;
+                    for(let n = 0; n < 256; n++) {
+                        const angle = (2 * Math.PI * freq * n) / sampleRate;
+                        const val = channelData[startSample + n];
+                        real += val * Math.cos(angle);
+                        imag += val * Math.sin(angle);
+                    }
+                    const energy = Math.sqrt(real * real + imag * imag);
+                    mBands[b] = energy;
+                    totalEnergy += energy;
+                }
+
+                // 「音量」による影響を排除するため、成分を正規化（割合にする）
+                if(totalEnergy > 0) {
+                    for(let b = 0; b < numBands; b++) {
+                        mBands[b] = mBands[b] / totalEnergy;
+                    }
+                }
+                baseFingerprints.push({ time: t, bands: mBands });
             }
-
-            projects[currentProjectId].audioName = file.name;
-            saveAllData();
             
-            document.getElementById('audioStatus').textContent = `✅ 解析完了: ${file.name} (${duration.toFixed(1)}秒)`;
-            document.getElementById('baseAudioClip').textContent = `🎵 ${file.name} (${duration.toFixed(1)}s)`;
-
+            document.getElementById('audioStatus').textContent = `✅ 解析完了: ${projects[currentProjectId].audioName} (${duration.toFixed(1)}秒)`;
+            document.getElementById('baseAudioClip').textContent = `🎵 ${projects[currentProjectId].audioName} (${duration.toFixed(1)}s)`;
             calculateClipTimings();
 
         } catch (err) {
-            console.error(err);
-            // エラー時もプレイヤーの秒数を取得して極力続行
-            setTimeout(() => { calculateClipTimings(); }, 300);
+            console.error("解析エラー", err);
+            document.getElementById('audioStatus').textContent = `⚠️ 解析に失敗しました。`;
         }
-    });
+    }
 
-    // --- 2. メディア（画像・動画）の追加・削除・自動均等トリミング ---
+    // --- 2. メディアの追加・削除・自動均等トリミング ---
     document.getElementById('mediaUpload').addEventListener('change', (e) => {
         const files = e.target.files;
         for (let i = 0; i < files.length; i++) {
@@ -387,8 +468,7 @@
             const isVideo = file.type.startsWith('video');
             const clipId = 'clip_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4);
             
-            // URL消失を防ぐため実体をキャッシュに記憶
-            fileObjectCache.set(clipId, file);
+            saveFileToDB(`media_${currentProjectId}_${clipId}`, file);
 
             const clipData = {
                 id: clipId,
@@ -422,16 +502,14 @@
             <button class="del-btn">×</button>
         `;
 
-        // 削除ボタン
         clipEl.querySelector('.del-btn').addEventListener('click', (e) => {
             e.stopPropagation();
             clipEl.remove();
             projects[currentProjectId].mediaClips = projects[currentProjectId].mediaClips.filter(c => c.id !== clipData.id);
-            fileObjectCache.delete(clipData.id);
+            deleteFileFromDB(`media_${currentProjectId}_${clipData.id}`);
             calculateClipTimings();
         });
 
-        // クリップクリック時はその開始地点へシーク
         clipEl.addEventListener('click', () => {
             const proj = projects[currentProjectId];
             const idx = proj.mediaClips.findIndex(c => c.id === clipData.id);
@@ -443,8 +521,7 @@
             }
         });
 
-        // --- ドラッグ＆ドロップ（並び替え） ---
-        clipEl.addEventListener('dragstart', (e) => {
+        clipEl.draggable && clipEl.addEventListener('dragstart', (e) => {
             dragTarget = clipEl;
             clipEl.classList.add('dragging');
         });
@@ -483,7 +560,6 @@
         }, { offset: Number.NEGATIVE_INFINITY }).element;
     }
 
-    // クリップの秒数をベース曲の長さに合わせて【自動均等割り付け】するロジック
     function calculateClipTimings() {
         const proj = projects[currentProjectId];
         if (!proj || proj.mediaClips.length === 0) return;
@@ -516,7 +592,6 @@
         updateEditPreviewAtTime(editAudioPlayer.currentTime);
     }
 
-    // 編集画面で指定された時間（秒）のメディアをプレビュー表示する関数
     function updateEditPreviewAtTime(seconds) {
         const proj = projects[currentProjectId];
         if (!proj || proj.mediaClips.length === 0) { resetPreviews(); return; }
@@ -572,57 +647,78 @@
     }
 
     // =================================================================
-    // 3. パターンマッチング ＆ マイクリアルタイム入力
+    // 3. マイクリアルタイム入力・音程（スペクトル）追従システム
     // =================================================================
     async function startMicAnalysis() {
         const matchStatus = document.getElementById('matchStatus');
         
         try {
+            // セキュリティチェック：ローカルファイル(file://)からのアクセスはブラウザ仕様により強制ブロックされます
+            if (window.location.protocol === 'file:') {
+                throw new Error("ブラウザのセキュリティ制限により、file:///環境ではマイク機能がブロックされます。VS CodeのLive Server等（http://localhost）を使用してください。");
+            }
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                throw new Error("マイクAPIにアクセスできません。HTTPS接続またはlocalhost環境が必要です。");
+            }
+
             micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
             if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
             
             micAnalyser = audioCtx.createAnalyser();
             const source = audioCtx.createMediaStreamSource(micStream);
             source.connect(micAnalyser);
-            micAnalyser.fftSize = 256;
+            micAnalyser.fftSize = 2048; // 分解能を高めて音程の「形」を鮮明に取得
             
             const bufferLength = micAnalyser.frequencyBinCount;
             const dataArray = new Uint8Array(bufferLength);
             
-            matchStatus.textContent = "🎙️ マイク通信成功。周波数をリアルタイム解析中...";
+            matchStatus.textContent = "🎙️ マイク通信成功。音程・スペクトルパターンをリアルタイム解析中...";
 
             function loop() {
                 if(currentMode !== 'play') return;
                 micAnalyser.getByteFrequencyData(dataArray);
 
-                let mLow = 0, mMid = 0, mHigh = 0;
-                const third = Math.floor(bufferLength / 3);
-                for(let i=0; i<bufferLength; i++) {
-                    if(i < third) mLow += dataArray[i];
-                    else if(i < third*2) mMid += dataArray[i];
-                    else mHigh += dataArray[i];
+                const numBands = 32;
+                const binPerBand = Math.floor((bufferLength / 2) / numBands);
+                let mBands = new Float32Array(numBands);
+                let totalVolume = 0;
+
+                // 各周波数帯域の強度を取得
+                for(let b = 0; b < numBands; b++) {
+                    let bandSum = 0;
+                    for(let i = 0; i < binPerBand; i++) {
+                        bandSum += dataArray[b * binPerBand + i];
+                    }
+                    mBands[b] = bandSum / binPerBand;
+                    totalVolume += mBands[b];
                 }
-                const total = mLow + mMid + mHigh;
                 
-                const volumePercent = Math.min((total / (bufferLength * 255)) * 400, 100);
+                const volumePercent = Math.min((totalVolume / (numBands * 255)) * 400, 100);
                 document.getElementById('micMeter').style.width = volumePercent + '%';
 
-                if(total > 30 && baseFingerprints.length > 0) {
-                    const nLow = mLow / total;
-                    const nMid = mMid / total;
-                    const nHigh = mHigh / total;
+                // 一定以上の音が鳴っている場合のみ、音の「形（割合）」でマッチング
+                if(totalVolume > 200 && baseFingerprints.length > 0) {
+                    // 音量の大小による影響を消すための正規化処理
+                    for(let b = 0; b < numBands; b++) {
+                        mBands[b] = mBands[b] / totalVolume;
+                    }
 
                     let bestTime = 0;
-                    let minDiff = 999;
+                    let minDiff = Number.MAX_VALUE;
 
-                    // パターンマッチングコア（差分最小値アルゴリズム）
+                    // 解析したベース音源のパターンと総当りで比較し、一番「形」が似ている箇所を特定
                     baseFingerprints.forEach(fp => {
-                        const diff = Math.abs(nLow - fp.low) + Math.abs(nMid - fp.mid) + Math.abs(nHigh - fp.high);
+                        let diff = 0;
+                        for(let b = 0; b < numBands; b++) {
+                            diff += Math.abs(mBands[b] - fp.bands[b]);
+                        }
                         if(diff < minDiff) { minDiff = diff; bestTime = fp.time; }
                     });
 
-                    if(minDiff < 0.3) {
-                        matchStatus.innerHTML = `🔥 マッチング成功! ベース曲の <span style="color:#107c10; font-size:1.2rem;">${bestTime.toFixed(1)}秒地点</span> と一致！`;
+                    // 類似度が高い場合、その時間にジャンプ
+                    if(minDiff < 0.8) {
+                        matchStatus.innerHTML = `🔥 音程マッチング成功! ベース曲の <span style="color:#107c10; font-size:1.2rem;">${bestTime.toFixed(1)}秒地点</span> と一致！`;
                         triggerPlayMedia(bestTime);
                     }
                 }
@@ -631,8 +727,8 @@
             loop();
 
         } catch (err) {
-            console.warn("マイクの直接起動が制限されています。");
-            matchStatus.innerHTML = `<span style="color:#ff4444;">⚠️ マイク未接続（file://環境のため制限中）</span><br>右下のボタン、またはキーボードのMキーでテストできます！`;
+            console.error(err);
+            matchStatus.innerHTML = `<span style="color:#a80000;">⚠️ マイクエラー：ブラウザのセキュリティ制限です。<br>VS Codeの「Live Server」等で http://localhost 経由で開いてください。</span>`;
         }
     }
 
@@ -669,15 +765,20 @@
             pImg.style.display = 'none';
             if(pVid.src !== activeClip.url) { pVid.src = activeClip.url; pVid.style.display = 'block'; }
             if(Math.abs(pVid.currentTime - clipRelativeTime) > 0.5) pVid.currentTime = clipRelativeTime;
-            if(pVid.paused) pVid.play().catch(()=>{});
+            if(pVid.paused) {
+                // 自動再生ポリシー対策のための処理
+                const playPromise = pVid.play();
+                if (playPromise !== undefined) {
+                    playPromise.catch(e => console.log("自動再生がブロックされました。ブラウザの仕様です。", e));
+                }
+            }
         }
     }
 
-    // デバッグシミュレーター
     function simulateMatch(seconds) {
         if(currentMode !== 'play') return;
         document.getElementById('micMeter').style.width = '85%';
-        document.getElementById('matchStatus').innerHTML = `🤖 【シミュレート】ベース曲の <span>${seconds.toFixed(1)}秒地点</span> を検知！`;
+        document.getElementById('matchStatus').innerHTML = `🤖 【シミュレート連動】ベース曲の <span>${seconds.toFixed(1)}秒地点</span> を同期中！`;
         triggerPlayMedia(seconds);
     }
 
@@ -685,7 +786,6 @@
         if(currentMode === 'play' && (e.key === 'm' || e.key === 'M')) {
             const proj = projects[currentProjectId];
             if(proj && proj.mediaClips.length > 0) {
-                // 総時間の半分あたりをテストシミュレート
                 const total = editAudioPlayer.duration || 20;
                 simulateMatch(total / 2); 
             }
